@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StudySync AI - Cumulative Study Suite</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+</head>
+<body class="bg-gray-50 font-sans text-gray-900">
+
+    <div class="max-w-5xl mx-auto px-4 py-8">
+        <header class="mb-12 text-center">
+            <h1 class="text-4xl font-extrabold text-indigo-600 mb-2">StudySync AI</h1>
+            <p class="text-gray-600">Upload your material. Target your weaknesses. Master the exam.</p>
+        </header>
+
+        <section class="bg-white p-6 rounded-xl shadow-md mb-8">
+            <h2 class="text-xl font-bold mb-4 text-gray-800">1. Upload Lecture Material (PDF)</h2>
+            <form id="uploadForm" class="flex items-center space-x-4">
+                <input type="file" id="lectureFile" accept=".pdf" required class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100">
+                <button type="submit" id="uploadBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2 px-6 rounded-md transition">Generate Audit</button>
+            </form>
+            <div id="loading" class="hidden mt-4 text-indigo-600 font-medium animate-pulse">Processing lectures and building audit...</div>
+        </section>
+
+        <section id="auditSection" class="bg-white p-6 rounded-xl shadow-md mb-8 hidden">
+            <h2 class="text-xl font-bold mb-2 text-gray-800">2. Your Knowledge Audit</h2>
+            <p class="text-gray-500 mb-6 text-sm">Answer these diagnostic questions to identify your "Red" and "Yellow" zones.</p>
+            <form id="auditForm" class="space-y-6"></form>
+            <button id="scoreAuditBtn" class="mt-6 bg-green-600 hover:bg-green-700 text-white font-medium py-2 px-6 rounded-md transition">Submit & Generate Custom Review</button>
+        </section>
+
+        <div id="studySuite" class="grid grid-cols-1 md:grid-cols-2 gap-8 hidden">
+            <section class="bg-white p-6 rounded-xl shadow-md">
+                <h2 class="text-xl font-bold mb-4 text-gray-800">3. Targeted Flashcards</h2>
+                <div id="flashcardContainer" class="space-y-4 max-h-[500px] overflow-y-auto pr-2"></div>
+            </section>
+
+            <section class="bg-white p-6 rounded-xl shadow-md">
+                <h2 class="text-xl font-bold mb-2 text-gray-800">4. Master Connection Matrix</h2>
+                <p class="text-gray-500 mb-4 text-sm">How semester concepts bridge together:</p>
+                <div id="matrixContainer" class="border rounded-lg overflow-hidden">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-gray-100 border-b">
+                                <th class="p-3 font-semibold text-sm text-gray-700">Concept A</th>
+                                <th class="p-3 font-semibold text-sm text-gray-700">Concept B</th>
+                                <th class="p-3 font-semibold text-sm text-gray-700">The Core Connection / Bridge</th>
+                            </tr>
+                        </thead>
+                        <tbody id="matrixBody"></tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <script>
+        let fullStudyData = null;
+
+        document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fileInput = document.getElementById('lectureFile');
+            if (!fileInput.files[0]) return;
+
+            document.getElementById('loading').classList.remove('hidden');
+            document.getElementById('uploadBtn').disabled = true;
+
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+
+            try {
+                const response = await fetch('/process-material', { method: 'POST', body: formData });
+                fullStudyData = await response.json();
+                
+                renderAudit(fullStudyData.audit);
+                document.getElementById('auditSection').classList.remove('hidden');
+            } catch (err) {
+                alert("Error processing file. Ensure your backend is running.");
+            } finally {
+                document.getElementById('loading').classList.add('hidden');
+            }
+        });
+
+        function renderAudit(questions) {
+            const form = document.getElementById('auditForm');
+            form.innerHTML = '';
+            questions.forEach((q, index) => {
+                const qDiv = document.createElement('div');
+                qDiv.className = "p-4 border border-gray-100 rounded-lg bg-gray-50";
+                qDiv.innerHTML = `
+                    <p class="font-medium mb-2 text-gray-800">${index + 1}. [${q.topic}] ${q.question}</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        ${q.options.map(opt => `
+                            <label class="flex items-center space-x-2 bg-white p-2 rounded border cursor-pointer hover:bg-indigo-50">
+                                <input type="radio" name="q${index}" value="${opt}" class="text-indigo-600 focus:ring-indigo-500">
+                                <span class="text-sm text-gray-700">${opt}</span>
+                            </label>
+                        `).join('')}
+                    </div>
+                `;
+                form.appendChild(qDiv);
+            });
+        }
+
+        document.getElementById('scoreAuditBtn').addEventListener('click', () => {
+            const form = document.getElementById('auditForm');
+            const questions = fullStudyData.audit;
+            let missedTopics = [];
+
+            questions.forEach((q, index) => {
+                const selected = form.querySelector(`input[name="q${index}"]:checked`);
+                if (!selected || selected.value !== q.correct_answer) {
+                    missedTopics.push(q.topic);
+                }
+            });
+
+            renderTargetedSuite(missedTopics);
+        });
+
+        function renderTargetedSuite(missedTopics) {
+            // Filter Flashcards to prioritize missed topics
+            const cardsContainer = document.getElementById('flashcardContainer');
+            cardsContainer.innerHTML = '';
+            
+            fullStudyData.flashcards.forEach(card => {
+                const isMissed = missedTopics.includes(card.topic);
+                const cardEl = document.createElement('div');
+                cardEl.className = `p-4 border rounded-lg transition-all cursor-pointer ${isMissed ? 'border-red-200 bg-red-50' : 'border-gray-200 bg-white'}`;
+                cardEl.innerHTML = `
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="text-xs font-bold uppercase tracking-wider ${isMissed ? 'text-red-600' : 'text-gray-400'}">${card.topic} ${isMissed ? '(Priority Focus)' : ''}</span>
+                    </div>
+                    <p class="font-medium text-gray-900 block" id="q-${card.id}">${card.front}</p>
+                    <p class="text-indigo-600 mt-2 text-sm hidden font-medium" id="a-${card.id}">Answer: ${card.back}</p>
+                `;
+                cardEl.onclick = () => document.getElementById(`a-${card.id}`).classList.toggle('hidden');
+                cardsContainer.appendChild(cardEl);
+            });
+
+            // Render Connection Matrix
+            const matrixBody = document.getElementById('matrixBody');
+            matrixBody.innerHTML = '';
+            fullStudyData.matrix.forEach(row => {
+                const tr = document.createElement('tr');
+                tr.className = "border-b hover:bg-gray-50 text-sm";
+                tr.innerHTML = `
+                    <td class="p-3 font-semibold text-gray-800">${row.concept_a}</td>
+                    <td class="p-3 font-semibold text-gray-800">${row.concept_b}</td>
+                    <td class="p-3 text-gray-600 leading-relaxed">${row.connection}</td>
+                `;
+                matrixBody.appendChild(tr);
+            });
+
+            document.getElementById('studySuite').classList.remove('hidden');
+            document.getElementById('studySuite').scrollIntoView({ behavior: 'smooth' });
+        }
+    </script>
+</body>
+</html>
